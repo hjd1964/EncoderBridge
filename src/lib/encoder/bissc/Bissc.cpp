@@ -1,6 +1,7 @@
 // BISS-C encoders
 
 #include "Bissc.h"
+#include "../../gpioEx/GpioEx.h"
 
 #ifdef HAS_BISS_C
 
@@ -26,8 +27,7 @@ bool Bissc::init() {
   if (!Encoder::init()) return false;
   if (encoderBits < 8 || encoderBits > 31) return false;
 
-  pinMode(maPin, OUTPUT);
-  digitalWriteF(maPin, LOW);
+  pinModeEx2(maPin, OUTPUT, LOW);
   pinMode(sloPin, INPUT_PULLUP);
 
   // get the counts/mask ready
@@ -64,36 +64,22 @@ bool Bissc::init() {
 void Bissc::setOrigin(int32_t counts) {
   if (!ready) { DF("WRN: Encoder "); V(encoderName); DLF(", setOrigin(); failed not ready"); return; }
 
-  // origin must always remains in the of range +/- encoderCounts/2 which is the
-  // normalized absolute encoder range (prior to applying the origin and any index)
-  if (counts < -encoderHalfCounts || counts >= encoderHalfCounts) {
+  // Both half-turn endpoints are valid origins; +half centers native count zero.
+  // This does not extend the permitted single-turn travel range.
+  if (counts < -encoderHalfCounts || counts > encoderHalfCounts) {
     DF("WRN: Encoder "); V(encoderName); DLF(", setOrigin(); failed counts out of range"); return; 
   }
 
-  const int32_t temp = index;
-  index = 0;
-  origin = 0;
-
-  VLF("----------------------------------------------------------------------------------------");
-  VF("MSG: Encoder "); V(encoderName); VLF(", >>> with the mount in the home position <<<");
-  VF("MSG: Encoder "); V(encoderName); VF(", if used AXIS"); V(axis); VF("_ENCODER_OFFSET in counts should be set to "); VL(-read());
   origin = counts;
-  
-  VF("MSG: Encoder "); V(encoderName);
-  uint32_t currentCounts;
-  if (getCount(currentCounts)) {
-    VF(", counts at home should be 0 and currently are "); VL((int32_t)currentCounts);
-  } else {
-    VLF(", getCount read FAILED!");
-  }
-  VLF("----------------------------------------------------------------------------------------");
 
-  // origin changes establish a new absolute range
+  // Never recover a cached reading expressed relative to the previous origin.
+  // Applying an origin does not perform I/O or temporarily change the index.
   countTurns = 0;
   firstCall = true;
+  lastValidCount = INT32_MAX;
   lastValidTime = millis() - 3U;
 
-  index = temp;
+  VF("MSG: Encoder "); V(encoderName); VF(", origin set to "); VL(counts);
 }
 
 // read encoder position
@@ -156,6 +142,8 @@ int32_t Bissc::getCountWithErrorRecovery(bool immediate) {
 
       lastValidTime = now;
       lastValidCount = newCount;
+      // The velocity count window uses the same raw position as the period estimator.
+      count = (int32_t)newCount;
 
       #if ENCODER_VELOCITY == ON
         velNoteSampledCount((int32_t)newCount);
@@ -171,6 +159,21 @@ int32_t Bissc::getCountWithErrorRecovery(bool immediate) {
 
 // get encoder count relative to origin
 bool Bissc::getCount(uint32_t &count) {
+  if (!getNativeCount(count)) return false;
+
+  // apply origin and center about the +/- half counts range
+  // note: instead shifts a multi-turn count but for historical reasons that's preferred
+  count += origin;
+  count -= encoderCounts >> 1;
+
+  #ifdef BISSC_RESOLUTION_DIVISOR
+    count = (int32_t)count/(int32_t)(BISSC_RESOLUTION_DIVISOR);
+  #endif
+
+  return true;
+}
+
+bool Bissc::getNativeCount(uint32_t &count) {
 
   // prepare for a reading
   foundAck = false;
@@ -241,17 +244,6 @@ bool Bissc::getCount(uint32_t &count) {
   #if BISSC_SINGLE_TURN != ON
     // combine absolute and low order bits of multi-turn count for a 32 bit count
     count = count | ((turns & encoderMultiTurnMask) << encoderBits);
-  #endif
-
-  // apply origin
-  count += origin;
-
-  // center count about the +/- half counts range (a signed value stored unsigned)
-  // note: instead shifts an multiTurn count but for historical reasons thats preferred
-  count = count - (encoderCounts >> 1);
-
-  #ifdef BISSC_RESOLUTION_DIVISOR
-    count = (int32_t)count/(int32_t)(BISSC_RESOLUTION_DIVISOR);
   #endif
 
   return true;
