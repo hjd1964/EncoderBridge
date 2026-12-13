@@ -99,6 +99,9 @@
       // read encoder count
       bool getCount(uint32_t &count);
 
+      // read and validate a fresh frame in native counts, without coordinate changes
+      bool getNativeCount(uint32_t &count);
+
       // low level bitbang read encoder count
       IRAM_ATTR void getCountBitBang(uint32_t &count);
 

@@ -46,23 +46,22 @@
 #elif defined(ARDUINO_UNOWIFIR4)
   // Arduino UNO R4 WIFI
   #define MCU_STR "RENESAS RA4M1 (Arduino UNO R4 WIFI)"
-  #include "esp32/ESP32UnoR4WiFi.h"
+  #include "esp/ESP32UnoR4WiFi.h"
 
 #elif defined(ARDUINO_ARCH_SAMD)
   // ARDUINO M0
   #define MCU_STR "ARDUINO M0"
-  #include "HAL_ZERO.h"
+  #include "arduinoM0/ArduinoM0.h"
 
-#elif defined(ESP32)
-  // ESP32
+#elif defined(ESP32) && ESP_ARDUINO_VERSION >= 0x30000
+  // ESP32 w/libraries 3.x
   #define MCU_STR "ESP32"
-  #if ESP_ARDUINO_VERSION >= 0x30000
-    #include "esp/ESP32Libraries3.h"
-  #elif ESP_ARDUINO_VERSION >= 0x20000 + 3
-    #include "esp/ESP32Libraries2.h"
-  #else
-    #include "esp/ESP32Libraries1.h"
-  #endif
+  #include "esp/ESP32Libraries3.h"
+
+#elif defined(ESP32) && ESP_ARDUINO_VERSION >= 0x20000
+  // ESP32 w/libraries 2.x
+  #define MCU_STR "ESP32"
+  #include "esp/ESP32Libraries2.h"
 
 #elif defined(ESP8266)
   // ESP8266
@@ -148,15 +147,15 @@
   #define MCU_STR "TeensyMicroMod"
   #include "teensy/Teensy4.1.h"
 
+#elif defined(PICO_RP2350) || defined(ARDUINO_ARCH_RP2350)
+  // Arduino-Pico uses ARDUINO_ARCH_RP2040 for Pico 2 as well.
+  #define MCU_STR "Raspberry Pi Pico2"
+  #include "mbed/Rpi2350.h"
+
 #elif defined(ARDUINO_ARCH_RP2040)
   // Raspberry pi pico
   #define MCU_STR "Raspberry Pi Pico"
   #include "mbed/Rpi2040.h"
-
-#elif defined(ARDUINO_ARCH_RP2350)
-  // Raspberry pi pico2
-  #define MCU_STR "Raspberry Pi Pico2"
-  #include "mbed/Rpi2350.h"
 
 #else
   // Generic
