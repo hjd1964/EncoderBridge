@@ -6,7 +6,7 @@
 #define PROD_ABV                     "ENC_BDG"
 
 
-// EEPROM contents
-#define INIT_NV_KEY                  362980732UL
-
-#define NV_ENCODER_SETTINGS_BASE     750     // up to 75 bytes (72)
+// Named NV volume and encoder settings record.
+// Bump the storage version when the settings layout changes.
+#define NV_ENCODER_STORAGE_VERSION   1
+#define NV_ENCODER_SETTINGS_KEY      "ENCODER_SETTINGS"

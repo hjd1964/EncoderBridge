@@ -3,6 +3,7 @@
 #pragma once
 
 // locate WeMos D1 R32 serial port pins to match WeMos D1 Mini main and swapped port pins
+// Legacy RX/TX routing is intentional for compatibility with existing bridge hardware.
 #ifndef SERIAL_RX
   #define SERIAL_RX         1
 #endif

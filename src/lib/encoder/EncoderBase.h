@@ -142,6 +142,9 @@ class Encoder {
     // set encoder origin
     virtual void setOrigin(int32_t counts) { origin = counts; }
 
+    // Calibrate an absolute origin from a fresh reading, when supported by the driver.
+    virtual bool zeroAtCurrentPosition() { return false; }
+
     // get current position
     virtual int32_t read() { return 0; }
 

@@ -7,9 +7,12 @@
 #define FirmwareVersionPatch        "g"    // for example major.minor patch: 10.03c
 
 #include "src/Common.h"
+#include "src/Bridge.h"
+#include "src/Serial.h"
 
 #include "src/lib/nv/Nv.h"
 #include "src/lib/encoder/Encoder.h"
+#include "src/lib/tasks/OnTask.h"
 
 #if AXIS1_ENCODER == AB
   Quadrature encAxis1(1, AXIS1_ENCODER_A_PIN, AXIS1_ENCODER_B_PIN);
@@ -62,11 +65,60 @@ typedef struct EncoderSettings {
     EncoderAxis axis2;
 } EncoderSettings;
 
+static_assert(sizeof(EncoderSettings) <= EncoderSettingsSize, "EncoderSettings exceeds its NV record size");
+
 EncoderSettings settings = {
   false,
-  {AXIS1_ENCODER_ORIGIN, 0, 0, 0, AXIS1_ENCODER_REVERSE},
-  {AXIS2_ENCODER_ORIGIN, 0, 0, 0, AXIS2_ENCODER_REVERSE}
+  {(uint32_t)AXIS1_ENCODER_ORIGIN, 0, 0, 0, AXIS1_ENCODER_REVERSE},
+  {(uint32_t)AXIS2_ENCODER_ORIGIN, 0, 0, 0, AXIS2_ENCODER_REVERSE}
 };
+
+bool nvSettingsReady = false;
+
+bool flushEncoderSettings() {
+  auto &device = nv().active();
+  if (device.commit() != NvDevice::IoStatus::Ok) return false;
+  // Drain cached EEPROM/FRAM writes while keeping encoder tasks running.
+  const uint32_t startMs = millis();
+  while (!device.commitDone() && (uint32_t)(millis() - startMs) < 10000UL) {
+    nv().poll();
+    tasks.yield();
+  }
+  return device.commitDone();
+}
+
+bool saveEncoderSettings() {
+  if (!nvSettingsReady) return false;
+  if (nv().kv().put(NV_ENCODER_SETTINGS_KEY, settings) != KvPartition::Status::Ok) return false;
+  return flushEncoderSettings();
+}
+
+bool initEncoderSettings() {
+  if (!nv().init()) return false;
+
+  auto &volume = nv().volume();
+  // KV16 and KV32 have different on-device layouts.
+  const uint16_t storageVersion = NV_ENCODER_STORAGE_VERSION * 2 + (NV_USE_KV32 == ON);
+  const auto mountStatus = volume.mount("EncoderBridge", storageVersion);
+  if (mountStatus == NvVolume::Status::Unformatted) {
+    VLF("MSG: NV, formatting EncoderBridge settings volume");
+    if (volume.formatBegin("EncoderBridge", storageVersion) != NvVolume::Status::Ok ||
+        !volume.formatAddPartition("KV", 512) ||
+        volume.formatCommit() != NvVolume::Status::Ok ||
+        volume.mount("EncoderBridge", storageVersion) != NvVolume::Status::Ok) return false;
+  } else if (mountStatus != NvVolume::Status::Ok) {
+    return false;
+  }
+
+  if (nv().kv().init(volume, "KV") != KvPartition::Status::Ok) return false;
+  const auto settingsStatus = nv().kv().get(NV_ENCODER_SETTINGS_KEY, settings);
+  if (settingsStatus == KvPartition::Status::Ok) return true;
+  if (settingsStatus != KvPartition::Status::NotFound && settingsStatus != KvPartition::Status::Corrupt) return false;
+
+  VLF("MSG: NV, writing default encoder settings");
+  if (nv().kv().put(NV_ENCODER_SETTINGS_KEY, settings) != KvPartition::Status::Ok) return false;
+  return flushEncoderSettings();
+}
 
 void setup() {
   #if DEBUG != OFF
@@ -81,63 +133,25 @@ void setup() {
   // start low level hardware
   VLF("MSG: Setup, HAL initalize");
   HAL_INIT();
-  nv.init();
-
-  nv.ignoreCache(true);
-
-  // get NV ready
-  if (!nv.isKeyValid(INIT_NV_KEY)) {
-    VF("MSG: NV, invalid key wipe "); V(nv.size); VLF(" bytes");
-    if (nv.verify()) { VLF("MSG: NV, ready for reset to defaults"); }
-  } else { VLF("MSG: NV, correct key found"); }
-
-  // confirm the data structure size
-  if (EncoderSettingsSize < sizeof(EncoderSettings)) { nv.initError = true; DL("ERR: Setup, EncoderSettingsSize error NV subsystem writes disabled"); }
-
-  // write the default settings to NV
-  if (!nv.hasValidKey()) {
-    VLF("MSG: Setup, writing defaults to NV");
-    nv.writeBytes(NV_ENCODER_SETTINGS_BASE, &settings, sizeof(EncoderSettings));
-    nv.wait();
-  }
-
-  // read the settings
-  nv.readBytes(NV_ENCODER_SETTINGS_BASE, &settings, sizeof(EncoderSettings));
-
-  // init is done, write the NV key if necessary
-  if (!nv.hasValidKey()) {
-    nv.writeKey((uint32_t)INIT_NV_KEY);
-    nv.wait();
-    if (!nv.isKeyValid(INIT_NV_KEY)) { DLF("ERR: NV, failed to read back key!"); } else { VLF("MSG: NV, reset complete"); }
-  }
+  nvSettingsReady = initEncoderSettings();
+  #if NV_DRIVER != OFF
+    if (!nvSettingsReady) { DLF("WRN: NV, settings storage unavailable"); }
+  #endif
 
   #if AXIS1_ENCODER != OFF
-    VF("MSG: Encoder Axis1"); VF(", AXIS1_ENCODER_OFFSET "); V(uint32_t(settings.axis1.zero)); VLF(" read from NV/EEPROM");
-    encAxis1.init();
-    encAxis1.setOrigin(settings.axis1.zero);
+    if (!bridge::initEncoder(encAxis1, settings.axis1.zero)) { DLF("ERR: Encoder Axis1 initialization failed"); }
   #endif
 
   #if AXIS2_ENCODER != OFF
-    VF("MSG: Encoder Axis2"); VF(", AXIS2_ENCODER_OFFSET "); V(uint32_t(settings.axis2.zero)); VLF(" read from NV/EEPROM");
-    encAxis2.init();
-    encAxis2.setOrigin(settings.axis2.zero);
+    if (!bridge::initEncoder(encAxis2, settings.axis2.zero)) { DLF("ERR: Encoder Axis2 initialization failed"); }
   #endif
 
-  #if defined(ESP32)
-    #if SERIAL_SWAP != ON
-      SERIAL_ONSTEP.begin(SERIAL_BAUD, SERIAL_8N1, SERIAL_RX, SERIAL_TX);
-    #else
-      SERIAL_ONSTEP.begin(SERIAL_BAUD, SERIAL_8N1, SERIAL_SWAPPED_RX, SERIAL_SWAPPED_TX);
-    #endif
-  #else
-    SERIAL_ONSTEP.begin(SERIAL_BAUD);
-    #if defined(ESP8266) && SERIAL_SWAP == ON
-      SERIAL_ONSTEP.swap();
-    #endif
-  #endif
+  beginOnStepSerial(SERIAL_ONSTEP);
 }
 
 void loop() {
+  tasks.yield();
+
   static char c3 = -1;
   static char c2 = -1;
   static char c1 = -1;
@@ -151,41 +165,33 @@ void loop() {
 
     #if AXIS1_ENCODER != OFF
       if (c == '1') {
-        int32_t count = encAxis1.read();
-        if (AXIS1_ENCODER_REVERSE == ON) count = -count;
-        SERIAL_ONSTEP.print(count);
-        if (encAxis1.errorThresholdExceeded()) SERIAL_ONSTEP.println("E"); else SERIAL_ONSTEP.println();
+        bridge::sendCount(encAxis1, SERIAL_ONSTEP, AXIS1_ENCODER_REVERSE == ON, settings.axis1.zero);
       }
     #endif
 
     #if AXIS2_ENCODER != OFF
       if (c == '2') {
-        int32_t count = encAxis2.read();
-        if (AXIS2_ENCODER_REVERSE == ON) count = -count;
-        SERIAL_ONSTEP.print(count);
-        if (encAxis2.errorThresholdExceeded()) SERIAL_ONSTEP.println("E"); else SERIAL_ONSTEP.println();
-      } else
+        bridge::sendCount(encAxis2, SERIAL_ONSTEP, AXIS2_ENCODER_REVERSE == ON, settings.axis2.zero);
+      }
     #endif
 
     if (c3 == ':' && c2 == 'S' && c1 == 'O' && c == '#') {
+      bool changed = false;
       #if AXIS1_ENCODER != OFF
-        encAxis1.origin = 0;
-        encAxis1.index = 0;
-        settings.axis1.zero = (uint32_t)(-encAxis1.read());
-        encAxis1.origin = settings.axis1.zero;
-        VF("MSG: Absolute Encoder Axis1"); VF(", saving AXIS1_ENCODER_OFFSET "); V(uint32_t(settings.axis1.zero)); VLF(" to NV/EEPROM");
+        if (bridge::zeroEncoder(encAxis1, settings.axis1.zero)) changed = true;
+        else { DLF("ERR: Encoder Axis1 zero failed"); }
       #endif
 
       #if AXIS2_ENCODER != OFF
-        encAxis2.origin = 0;
-        encAxis2.index = 0;
-        settings.axis2.zero = (uint32_t)(-encAxis2.read());
-        encAxis2.origin = settings.axis2.zero;
-        VF("MSG: Absolute Encoder Axis2"); VF(", saving AXIS2_ENCODER_OFFSET "); V(uint32_t(settings.axis2.zero)); VLF(" to NV/EEPROM");
+        if (bridge::zeroEncoder(encAxis2, settings.axis2.zero)) changed = true;
+        else { DLF("ERR: Encoder Axis2 zero failed"); }
       #endif
 
-      nv.updateBytes(NV_ENCODER_SETTINGS_BASE, &settings, sizeof(EncoderSettings));
-      nv.wait();
+      #if NV_DRIVER != OFF
+        if (changed && !saveEncoderSettings()) { DLF("ERR: NV, failed to save encoder settings"); }
+      #else
+        (void)changed;
+      #endif
     }
 
   }

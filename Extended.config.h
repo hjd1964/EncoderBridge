@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------------------------------------------------------------
-// Extended configuration for OnStep SmartWebServer infrequently used options
+// Extended configuration for EncoderBridge infrequently used options
 
 //                                 *** Most users will not change anything in this file! ***
 

@@ -12,7 +12,7 @@
 #define CONFIG_NAME                    HOST_NAME
 #endif
 
-// use the HAL specified default NV driver
+// Resolve the pinmap/HAL default after both have loaded (see NvSelect.h).
 #ifndef NV_DRIVER
 #define NV_DRIVER                      NV_DEFAULT
 #endif

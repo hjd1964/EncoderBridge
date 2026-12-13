@@ -82,6 +82,20 @@ void Bissc::setOrigin(int32_t counts) {
   VF("MSG: Encoder "); V(encoderName); VF(", origin set to "); VL(counts);
 }
 
+// Calibrate without changing coordinates until a fresh native frame is valid.
+bool Bissc::zeroAtCurrentPosition() {
+  if (!ready) return false;
+  uint32_t nativeCount;
+  if (!getNativeCount(nativeCount)) return false;
+
+  const int64_t nextOrigin = (int64_t)encoderHalfCounts - nativeCount;
+  if (nextOrigin < -encoderHalfCounts || nextOrigin > encoderHalfCounts) return false;
+  setOrigin((int32_t)nextOrigin);
+  if (origin != (uint32_t)nextOrigin) return false;
+  index = 0;
+  return true;
+}
+
 // read encoder position
 int32_t Bissc::read() {
   if (!ready) return 0;

@@ -85,6 +85,9 @@
       // set encoder origin
       void setOrigin(int32_t counts);
 
+      // calibrate the origin in native counts from a fresh valid frame
+      bool zeroAtCurrentPosition() override;
+
       // read encoder position
       int32_t read();
 
