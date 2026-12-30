@@ -82,8 +82,8 @@
 
       bool isAbsolute() const override { return true; }
 
-      // set encoder origin
-      void setOrigin(int32_t counts);
+      // Restore a saved origin in native encoder counts.
+      void restoreOriginNative(int32_t counts);
 
       // calibrate the origin in native counts from a fresh valid frame
       bool zeroAtCurrentPosition() override;
@@ -96,7 +96,7 @@
 
     protected:
       // read encoder count with 1 second error recovery
-      // returns encoder count or INT32_MAX on error
+      // returns encoder count or ENCODER_POSITION_INVALID on error
       int32_t getCountWithErrorRecovery(bool immediate = false);
 
       // read encoder count
@@ -124,6 +124,7 @@
       int32_t lastCountSingleTurn = 0;
       int32_t countTurns = 0;
       bool firstCall = true;
+      bool autoWrap = false; // An unset origin permits continuous commissioning feedback.
 
       // this design allows for 8 to 31 bit encoders
       char encoderName[16] = {0};
@@ -149,7 +150,7 @@
       int16_t sloPin;
 
       uint32_t lastValidTime = 0;
-      int32_t lastValidCount = 0;
+      int32_t lastValidCount = ENCODER_POSITION_INVALID;
   };
 
 #endif

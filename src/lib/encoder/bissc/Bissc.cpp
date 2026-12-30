@@ -61,25 +61,21 @@ bool Bissc::init() {
 }
 
 // set encoder origin
-void Bissc::setOrigin(int32_t counts) {
-  if (!ready) { DF("WRN: Encoder "); V(encoderName); DLF(", setOrigin(); failed not ready"); return; }
+void Bissc::restoreOriginNative(int32_t counts) {
+  if (!ready) { DF("WRN: Encoder "); D(encoderName); DLF(", restoreOriginNative(); failed not ready"); return; }
 
-  // Both half-turn endpoints are valid origins; +half centers native count zero.
-  // This does not extend the permitted single-turn travel range.
-  if (counts < -encoderHalfCounts || counts > encoderHalfCounts) {
-    DF("WRN: Encoder "); V(encoderName); DLF(", setOrigin(); failed counts out of range"); return; 
+  const bool unset = counts == ENCODER_ORIGIN_UNSET;
+  if (!unset && (counts < -encoderHalfCounts || counts > encoderHalfCounts)) {
+    DF("WRN: Encoder "); D(encoderName); DLF(", origin counts out of range"); return;
   }
 
-  origin = counts;
-
-  // Never recover a cached reading expressed relative to the previous origin.
-  // Applying an origin does not perform I/O or temporarily change the index.
+  origin = unset ? 0 : (uint32_t)counts;
+  autoWrap = unset;
+  // Changing the reference must discard cached coordinates and wrap history.
   countTurns = 0;
   firstCall = true;
-  lastValidCount = INT32_MAX;
+  lastValidCount = ENCODER_POSITION_INVALID;
   lastValidTime = millis() - 3U;
-
-  VF("MSG: Encoder "); V(encoderName); VF(", origin set to "); VL(counts);
 }
 
 // Calibrate without changing coordinates until a fresh native frame is valid.
@@ -90,7 +86,7 @@ bool Bissc::zeroAtCurrentPosition() {
 
   const int64_t nextOrigin = (int64_t)encoderHalfCounts - nativeCount;
   if (nextOrigin < -encoderHalfCounts || nextOrigin > encoderHalfCounts) return false;
-  setOrigin((int32_t)nextOrigin);
+  restoreOriginNative((int32_t)nextOrigin);
   if (origin != (uint32_t)nextOrigin) return false;
   index = 0;
   return true;
@@ -98,31 +94,35 @@ bool Bissc::zeroAtCurrentPosition() {
 
 // read encoder position
 int32_t Bissc::read() {
-  if (!ready) return 0;
+  if (!ready) return ENCODER_POSITION_INVALID;
 
   int32_t newCount = getCountWithErrorRecovery();
   
-  if (newCount != INT32_MAX) return newCount + index; else return INT32_MAX;
+  if (newCount == ENCODER_POSITION_INVALID) return ENCODER_POSITION_INVALID;
+  const int64_t position = (int64_t)newCount + index;
+  return position <= INT32_MIN || position > INT32_MAX ? ENCODER_POSITION_INVALID : (int32_t)position;
 }
 
 // write encoder position
 void Bissc::write(int32_t position) {
   if (!ready) return;
 
-  if (position != INT32_MAX) {
+  if (position != ENCODER_POSITION_INVALID) {
     int32_t newCount;
     newCount = getCountWithErrorRecovery(true);
-    if (newCount == INT32_MAX) {
+    if (newCount == ENCODER_POSITION_INVALID) {
       error = ENCODER_ERROR_COUNT_THRESHOLD + 1;
       return;
     }
     
-    index = position - newCount;
+    const int64_t offset = (int64_t)position - newCount;
+    if (offset <= INT32_MIN || offset > INT32_MAX) return;
+    index = (int32_t)offset;
   }
 }
 
 // read encoder count with 1 second error recovery
-// returns encoder count or INT32_MAX on error
+// returns encoder count or ENCODER_POSITION_INVALID on error
 int32_t Bissc::getCountWithErrorRecovery(bool immediate) {
   const unsigned long now = millis();
   if (immediate || now - lastValidTime > 2) {
@@ -146,11 +146,16 @@ int32_t Bissc::getCountWithErrorRecovery(bool immediate) {
         firstCall = false;
 
         lastCountSingleTurn = countSingleTurn;
-        newCount = (uint32_t)countSingleTurn + (uint32_t)countTurns*encoderCountsPerTurn;
+        const int64_t position = (int64_t)countSingleTurn + (int64_t)countTurns*encoderCountsPerTurn;
+        if (position <= INT32_MIN || position > INT32_MAX) {
+          error = ENCODER_ERROR_COUNT_THRESHOLD + 1;
+          return ENCODER_POSITION_INVALID;
+        }
+        newCount = (uint32_t)(int32_t)position;
 
         #if BISSC_SINGLE_TURN_STRICT == ON
           // flag error if encoder is outside absolute range
-          if (countTurns != 0) error = ENCODER_ERROR_COUNT_THRESHOLD + 1;
+          if (!autoWrap && countTurns != 0) error = ENCODER_ERROR_COUNT_THRESHOLD + 1;
         #endif
       }
 
@@ -164,7 +169,7 @@ int32_t Bissc::getCountWithErrorRecovery(bool immediate) {
       #endif
 
     } else {
-      if (now - lastValidTime > 1000U) lastValidCount = INT32_MAX;
+      if (now - lastValidTime > 1000U) lastValidCount = ENCODER_POSITION_INVALID;
     }
   }
 
