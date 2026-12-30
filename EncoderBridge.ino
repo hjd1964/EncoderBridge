@@ -3,8 +3,8 @@
 // Firmware version ----------------------------------------------------------------------------------------------------------------
 #define FirmwareName                "EncoderBridge"
 #define FirmwareVersionMajor        1
-#define FirmwareVersionMinor        2      // minor version 00 to 99
-#define FirmwareVersionPatch        "h"    // for example major.minor patch: 10.03c
+#define FirmwareVersionMinor        3      // minor version 00 to 99
+#define FirmwareVersionPatch        "a"    // for example major.minor patch: 10.03c
 
 #include "src/Common.h"
 #include "src/Bridge.h"
