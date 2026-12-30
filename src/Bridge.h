@@ -2,6 +2,7 @@
 #pragma once
 
 #include <stdint.h>
+#include "lib/encoder/EncoderConstants.h"
 
 namespace bridge {
 
@@ -14,30 +15,30 @@ inline int32_t signedCount(uint32_t value) {
 template <typename EncoderType>
 bool initEncoder(EncoderType &encoder, uint32_t origin) {
   if (!encoder.init() || !encoder.ready) return false;
-  encoder.setOrigin(signedCount(origin));
-  return encoder.origin == origin;
+  encoder.restoreOriginNative(signedCount(origin));
+  return encoder.origin == (encoder.isAbsolute() && origin == (uint32_t)ENCODER_ORIGIN_UNSET ? 0U : origin);
 }
 
 template <typename EncoderType, typename SerialType>
 void sendCount(EncoderType &encoder, SerialType &serial, bool reverse, uint32_t origin) {
-  // A rejected stored origin must produce a fault, while still allowing :SO# to recover.
-  const bool available = encoder.ready && (!encoder.isAbsolute() || encoder.origin == origin);
+  // Unset or rejected absolute origins must report unavailable; :SO# can establish them.
+  const bool available = encoder.ready && (!encoder.isAbsolute() || (origin != (uint32_t)ENCODER_ORIGIN_UNSET && encoder.origin == origin));
   int32_t count = available ? encoder.read() : 0;
   const bool invalid = !available || encoder.errorThresholdExceeded() ||
-                       (encoder.isAbsolute() && count == INT32_MAX);
-  // Keep the two's-complement wrap value at INT32_MIN; signed negation would overflow.
-  if (reverse && count != INT32_MIN) count = -count;
+                       count == ENCODER_POSITION_INVALID;
+  // Preserve the invalid-position marker before direction reversal.
+  if (reverse && count != ENCODER_POSITION_INVALID) count = -count;
   serial.print(count);
   if (invalid) serial.println("E"); else serial.println();
 }
 
-template <typename EncoderType>
-bool zeroEncoder(EncoderType &encoder, uint32_t &origin) {
+template <typename EncoderType, typename OriginType>
+bool zeroEncoder(EncoderType &encoder, OriginType &origin) {
   if (!encoder.ready) return false;
   if (encoder.isAbsolute()) {
     // The absolute driver validates a fresh frame before changing coordinates.
     if (!encoder.zeroAtCurrentPosition()) return false;
-    origin = encoder.origin;
+    origin = (OriginType)signedCount(encoder.origin);
     return true;
   }
   if (encoder.errorThresholdExceeded()) return false;

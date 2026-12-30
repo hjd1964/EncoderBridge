@@ -52,7 +52,7 @@
 
 #define EncoderSettingsSize 72
 typedef struct EncoderAxis {
-  uint32_t zero;
+  int32_t zero;
   uint32_t index;
   int32_t diffTo;
   double ticksPerDeg;
@@ -69,8 +69,8 @@ static_assert(sizeof(EncoderSettings) <= EncoderSettingsSize, "EncoderSettings e
 
 EncoderSettings settings = {
   false,
-  {(uint32_t)AXIS1_ENCODER_ORIGIN, 0, 0, 0, AXIS1_ENCODER_REVERSE},
-  {(uint32_t)AXIS2_ENCODER_ORIGIN, 0, 0, 0, AXIS2_ENCODER_REVERSE}
+  {(int32_t)(AXIS1_ENCODER_ORIGIN == 0 ? ENCODER_ORIGIN_UNSET : AXIS1_ENCODER_ORIGIN), 0, 0, 0, AXIS1_ENCODER_REVERSE},
+  {(int32_t)(AXIS2_ENCODER_ORIGIN == 0 ? ENCODER_ORIGIN_UNSET : AXIS2_ENCODER_ORIGIN), 0, 0, 0, AXIS2_ENCODER_REVERSE}
 };
 
 bool nvSettingsReady = false;
